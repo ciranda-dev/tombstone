@@ -223,15 +223,15 @@ test('a compaction that fails, and a file that can not be written, are said', as
     file: path.join(blocker, 'left.json'),
     wait: 0,
     onfreed: (one) => told.push(one),
-    onerror: (err) => errors.push(err.message)
+    onerror: (err, what) => errors.push([what, err.message])
   })
   failing.soon(5)
   await settled(failing)
   await failing.keeping
   t.alike(told, [{ freed: 0, complete: false, size: null, failed: true }])
   t.is(failing.owed, 5, 'what was owed stays')
-  t.is(errors.length, 2, 'the compaction, and the file')
-  t.ok(errors.some((message) => /read only/.test(message)))
+  t.alike(errors.map(([what]) => what).sort(), ['compact', 'file'], 'the compaction, and the file')
+  t.ok(errors.some(([what, message]) => what === 'compact' && /read only/.test(message)))
   await failing.close()
   await readOnly.close()
 

@@ -210,7 +210,7 @@ Gives the disk back after a clear or a purge, for a Corestore.
 | `margin`  | 1 GiB   | Free bytes the second pass keeps on the disk past the copy of the data.    |
 | `retry`   | `10000` | Ms before what didn't come back is asked again, doubled each time.         |
 | `onfreed` |         | Called after each run with `{ freed, complete, size }`, or `failed: true`. |
-| `onerror` |         | Called with what failed: a compaction, or the file.                        |
+| `onerror` |         | Called with the error and what failed: `'compact'` or `'file'`.            |
 
 - `await reclaim.ready()`: picks up what a quit left.
 - `reclaim.soon(bytes[, { full }])`: `bytes` were cleared; `full: true` when how many isn't known.
