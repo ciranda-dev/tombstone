@@ -350,7 +350,7 @@ class Reclaim {
   }
 
   _failed(err) {
-    this.onerror(err)
+    this.onerror(err, 'compact')
     this.onfreed({ freed: 0, complete: false, size: null, failed: true })
   }
 
@@ -374,7 +374,7 @@ class Reclaim {
         JSON.stringify({ v: 1, owed: this.owed, full: this.full })
       )
     }
-    this.keeping = this.keeping.then(write).catch((err) => this.onerror(err))
+    this.keeping = this.keeping.then(write).catch((err) => this.onerror(err, 'file'))
     return this.keeping
   }
 
