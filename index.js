@@ -49,9 +49,13 @@ function open(box, key, aad = EMPTY) {
   }
 }
 
+// The last write of each file, which the next one waits for
+const writes = new Map()
+
 // A small file written whole: a temporary file renamed over it, so nothing dropped stays in an
-// older copy. Writes are serialized, and one waiting picks up every change made before it starts.
-// data() gives the text, or a promise of it. No file: nothing is written
+// older copy. The writes of one file in this process are serialized, whichever WholeFile makes
+// them, and one waiting picks up every change made before it starts. data() gives the text, or a
+// promise of it. No file: nothing is written
 class WholeFile {
   constructor(file, data) {
     this.file = file
@@ -63,11 +67,17 @@ class WholeFile {
   save() {
     if (!this.file) return Promise.resolve()
     if (!this._queued) {
-      this._queued = this._writing.then(() => {
+      const file = path.resolve(this.file)
+      this._queued = (writes.get(file) || Promise.resolve()).then(() => {
         this._queued = null
         return this._write()
       })
-      this._writing = this._queued.catch(noop)
+      const writing = this._queued.catch(noop)
+      this._writing = writing
+      writes.set(file, writing)
+      writing.then(() => {
+        if (writes.get(file) === writing) writes.delete(file)
+      })
     }
     return this._queued
   }
@@ -76,8 +86,14 @@ class WholeFile {
     const temp = this.file + '.tmp'
     const data = await this.data()
     await fs.promises.mkdir(path.dirname(this.file), { recursive: true })
-    await fs.promises.writeFile(temp, data, { mode: 0o600 })
-    await fs.promises.rename(temp, this.file)
+    try {
+      await fs.promises.unlink(temp).catch(noop) // so it is made again with its mode
+      await fs.promises.writeFile(temp, data, { mode: 0o600 })
+      await fs.promises.rename(temp, this.file)
+    } catch (err) {
+      await fs.promises.unlink(temp).catch(noop)
+      throw err
+    }
   }
 
   async close() {
@@ -92,20 +108,35 @@ class KeyStore {
     this.file = file
     this.keys = new Map()
     this.shredded = new Set()
-    this._saver = new WholeFile(file, () => JSON.stringify(this))
+    this._saver = new WholeFile(file, () => {
+      if (this._unread) throw this._unread
+      return JSON.stringify(this)
+    })
+    this._unread = null
   }
 
   // Resolves with what the file held, or null
   async load() {
     if (!this.file) return null
+    let text = null
+    try {
+      text = await fs.promises.readFile(this.file, 'utf8')
+    } catch (err) {
+      // No save writes over the secrets the file may hold until a load reads it
+      this._unread = err.code === 'ENOENT' ? null : err
+      if (this._unread) throw err
+      return null
+    }
+    this._unread = null
     let saved = null
     try {
-      saved = JSON.parse(await fs.promises.readFile(this.file, 'utf8'))
+      saved = JSON.parse(text)
     } catch {
       return null
     }
     for (const [id, key] of Object.entries(saved?.keys || {})) {
-      if (isId(id) && HEX.test(key)) this._keep(id, b4a.from(key, 'hex'))
+      if (isId(id) && HEX.test(key) && !this.keys.has(id) && !this.shredded.has(id))
+        this._keep(id, b4a.from(key, 'hex'))
     }
     for (const id of Array.isArray(saved?.shredded) ? saved.shredded : []) {
       if (isId(id)) this.shredded.add(id)
@@ -131,6 +162,7 @@ class KeyStore {
 
   // The first secret of an id stays. Resolves with whether it was kept, once it's on disk
   set(id, secret) {
+    if (this._unread) return Promise.reject(this._unread)
     if (!isId(id) || this.keys.has(id) || this.shredded.has(id) || !isSecret(secret)) {
       return Promise.resolve(false)
     }
@@ -149,6 +181,7 @@ class KeyStore {
 
   // Writes the file again, whole, with what toJSON() says
   save() {
+    if (this._unread) return Promise.reject(this._unread)
     return this._saver.save()
   }
 
