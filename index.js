@@ -49,9 +49,13 @@ function open(box, key, aad = EMPTY) {
   }
 }
 
+// The last write of each file, which the next one waits for
+const writes = new Map()
+
 // A small file written whole: a temporary file renamed over it, so nothing dropped stays in an
-// older copy. Writes are serialized, and one waiting picks up every change made before it starts.
-// data() gives the text, or a promise of it. No file: nothing is written
+// older copy. The writes of one file in this process are serialized, whichever WholeFile makes
+// them, and one waiting picks up every change made before it starts. data() gives the text, or a
+// promise of it. No file: nothing is written
 class WholeFile {
   constructor(file, data) {
     this.file = file
@@ -63,11 +67,17 @@ class WholeFile {
   save() {
     if (!this.file) return Promise.resolve()
     if (!this._queued) {
-      this._queued = this._writing.then(() => {
+      const file = path.resolve(this.file)
+      this._queued = (writes.get(file) || Promise.resolve()).then(() => {
         this._queued = null
         return this._write()
       })
-      this._writing = this._queued.catch(noop)
+      const writing = this._queued.catch(noop)
+      this._writing = writing
+      writes.set(file, writing)
+      writing.then(() => {
+        if (writes.get(file) === writing) writes.delete(file)
+      })
     }
     return this._queued
   }
@@ -76,8 +86,14 @@ class WholeFile {
     const temp = this.file + '.tmp'
     const data = await this.data()
     await fs.promises.mkdir(path.dirname(this.file), { recursive: true })
-    await fs.promises.writeFile(temp, data, { mode: 0o600 })
-    await fs.promises.rename(temp, this.file)
+    try {
+      await fs.promises.unlink(temp).catch(noop) // so it is made again with its mode
+      await fs.promises.writeFile(temp, data, { mode: 0o600 })
+      await fs.promises.rename(temp, this.file)
+    } catch (err) {
+      await fs.promises.unlink(temp).catch(noop)
+      throw err
+    }
   }
 
   async close() {

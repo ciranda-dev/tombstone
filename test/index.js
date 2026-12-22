@@ -87,7 +87,7 @@ test('KeyStore: a file of its own, the first secret stays, a drop zeroes and for
   const saved = fs.readFileSync(file, 'utf8')
   t.absent(saved.includes(b4a.toString(one, 'hex')), 'gone from the file')
   t.absent(saved.includes(b4a.toString(two, 'hex')))
-  t.absent(fs.existsSync(file + '.tmp'), 'no older copy beside it')
+  t.alike(fs.readdirSync(path.dirname(file)), ['room.json'], 'no older copy beside it')
   t.alike(held, b4a.alloc(32), 'and zeroed in memory')
   await keys.close()
 
@@ -214,6 +214,43 @@ test('KeyStore: a folder in place of its file is an error', async (t) => {
   const file = path.join(await t.tmp(), 'keys.json')
   fs.mkdirSync(file)
   await t.exception(new tombstone.KeyStore(file).load(), /EISDIR/)
+})
+
+test('KeyStore: two stores of one file save at once', async (t) => {
+  const file = path.join(await t.tmp(), 'keys.json')
+  const one = new tombstone.KeyStore(file)
+  const two = new tombstone.KeyStore(file)
+  const saves = []
+  for (let i = 0; i < 20; i++) {
+    saves.push(one.set('one-' + i, tombstone.secret()), two.set('two-' + i, tombstone.secret()))
+  }
+  await Promise.all(saves)
+  t.alike(fs.readdirSync(path.dirname(file)), ['keys.json'], 'no temporary file left')
+  const saved = JSON.parse(fs.readFileSync(file, 'utf8')).keys
+  t.alike(saved, two.toJSON().keys, "the last store's whole write; the other's secrets aren't kept")
+})
+
+test('WholeFile: one per save of one file, each write in turn', async (t) => {
+  const file = path.join(await t.tmp(), 'state.json')
+  let state = 1
+  const slow = new tombstone.WholeFile(file, async () => {
+    const seen = state
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    return String(seen)
+  })
+  const first = slow.save()
+  state = 2
+  await Promise.all([first, new tombstone.WholeFile(file, () => String(state)).save()])
+  t.is(fs.readFileSync(file, 'utf8'), '2', 'the newest state last')
+})
+
+test('WholeFile: a write that fails leaves no temporary file', async (t) => {
+  const dir = await t.tmp()
+  const file = path.join(dir, 'state.json')
+  fs.mkdirSync(file)
+  fs.writeFileSync(path.join(file, 'inside'), 'x')
+  await t.exception(new tombstone.WholeFile(file, () => 'data').save())
+  t.alike(fs.readdirSync(dir), ['state.json'])
 })
 
 test('KeyStore: without a file, in memory only', async (t) => {
