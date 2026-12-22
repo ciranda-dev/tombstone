@@ -31,14 +31,16 @@ by [Ciranda](https://ciranda.dev).
 ## Install
 
 ```sh
-npm install @ciranda/tombstone
+npm install @ciranda/tombstone b4a
 ```
 
 ## Usage
 
+In an ES module, `example.mjs`:
+
 ```js
-const b4a = require('b4a')
-const tombstone = require('@ciranda/tombstone')
+import b4a from 'b4a'
+import tombstone from '@ciranda/tombstone'
 
 const keys = new tombstone.KeyStore('./keys.json') // this device's, never in the log
 await keys.load()
@@ -164,8 +166,6 @@ The secrets of a log's entries on this device: id to secret, in a JSON file of i
 - `await keys.load()`: reads the file, and resolves with what it held, or `null` when there is none
   or it isn't JSON. It rejects when the file can't be read, and then no `set`, `drop` or `save`
   writes over it until a load reads it. Await it before anything else on the store.
-- `await keys.set(id, secret)`: keeps a secret, resolving with whether it did. The first one of an
-  id stays, and an id shredded for good takes none.
 - `await keys.set(id, secret)`: keeps a secret, resolving with whether it did. The first one of an
   id stays, and an id shredded for good takes none.
 - `keys.get(id)`, `keys.has(id)`, `keys.ids()`, `keys.isShredded(id)`.
