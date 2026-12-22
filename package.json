@@ -1,6 +1,6 @@
 {
   "name": "@ciranda/tombstone",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Delete in a replicated, append-only log: a secret per entry, dropped on delete; tombstones every peer applies alike; the bytes given back to the disk; and a screen without a column of \"Message deleted\"",
   "keywords": [
     "delete",
