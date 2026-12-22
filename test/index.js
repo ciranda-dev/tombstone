@@ -166,6 +166,56 @@ test('KeyStore: a subclass keeps more of each id in the same file', async (t) =>
   })
 })
 
+test('KeyStore: a file it cannot read is an error, and no save writes over it', async (t) => {
+  const file = path.join(await t.tmp(), 'keys.json')
+  const old = new tombstone.KeyStore(file)
+  await old.set('old', tombstone.secret())
+  const held = fs.readFileSync(file, 'utf8')
+  fs.chmodSync(file, 0o000)
+  try {
+    fs.readFileSync(file)
+    t.pass('skipped: this user reads any file')
+    return
+  } catch {}
+  const keys = new tombstone.KeyStore(file)
+  await t.exception(keys.load(), /EACCES/)
+  await t.exception(keys.set('new', tombstone.secret()), /EACCES/)
+  await t.exception(keys.drop(['other']), /EACCES/)
+  fs.chmodSync(file, 0o600)
+  t.is(fs.readFileSync(file, 'utf8'), held, 'left as it was')
+  await keys.load()
+  t.ok(await keys.set('later', tombstone.secret()), 'saved once read')
+  t.alike(
+    Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).keys).sort(),
+    ['later', 'old'],
+    'nothing refused kept'
+  )
+})
+
+test('KeyStore: no save while a load that failed is tried again', async (t) => {
+  const file = path.join(await t.tmp(), 'keys.json')
+  await new tombstone.KeyStore(file).set('old', tombstone.secret())
+  fs.chmodSync(file, 0o000)
+  try {
+    fs.readFileSync(file)
+    t.pass('skipped: this user reads any file')
+    return
+  } catch {}
+  const keys = new tombstone.KeyStore(file)
+  await t.exception(keys.load())
+  const [again, set] = await Promise.allSettled([keys.load(), keys.set('new', tombstone.secret())])
+  t.is(again.status, 'rejected')
+  t.is(set.status, 'rejected')
+  fs.chmodSync(file, 0o600)
+  t.alike(Object.keys(JSON.parse(fs.readFileSync(file, 'utf8')).keys), ['old'])
+})
+
+test('KeyStore: a folder in place of its file is an error', async (t) => {
+  const file = path.join(await t.tmp(), 'keys.json')
+  fs.mkdirSync(file)
+  await t.exception(new tombstone.KeyStore(file).load(), /EISDIR/)
+})
+
 test('KeyStore: without a file, in memory only', async (t) => {
   const keys = new tombstone.KeyStore()
   t.is(await keys.load(), null)

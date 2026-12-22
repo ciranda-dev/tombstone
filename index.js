@@ -92,20 +92,35 @@ class KeyStore {
     this.file = file
     this.keys = new Map()
     this.shredded = new Set()
-    this._saver = new WholeFile(file, () => JSON.stringify(this))
+    this._saver = new WholeFile(file, () => {
+      if (this._unread) throw this._unread
+      return JSON.stringify(this)
+    })
+    this._unread = null
   }
 
   // Resolves with what the file held, or null
   async load() {
     if (!this.file) return null
+    let text = null
+    try {
+      text = await fs.promises.readFile(this.file, 'utf8')
+    } catch (err) {
+      // No save writes over the secrets the file may hold until a load reads it
+      this._unread = err.code === 'ENOENT' ? null : err
+      if (this._unread) throw err
+      return null
+    }
+    this._unread = null
     let saved = null
     try {
-      saved = JSON.parse(await fs.promises.readFile(this.file, 'utf8'))
+      saved = JSON.parse(text)
     } catch {
       return null
     }
     for (const [id, key] of Object.entries(saved?.keys || {})) {
-      if (isId(id) && HEX.test(key)) this._keep(id, b4a.from(key, 'hex'))
+      if (isId(id) && HEX.test(key) && !this.keys.has(id) && !this.shredded.has(id))
+        this._keep(id, b4a.from(key, 'hex'))
     }
     for (const id of Array.isArray(saved?.shredded) ? saved.shredded : []) {
       if (isId(id)) this.shredded.add(id)
@@ -131,6 +146,7 @@ class KeyStore {
 
   // The first secret of an id stays. Resolves with whether it was kept, once it's on disk
   set(id, secret) {
+    if (this._unread) return Promise.reject(this._unread)
     if (!isId(id) || this.keys.has(id) || this.shredded.has(id) || !isSecret(secret)) {
       return Promise.resolve(false)
     }
@@ -149,6 +165,7 @@ class KeyStore {
 
   // Writes the file again, whole, with what toJSON() says
   save() {
+    if (this._unread) return Promise.reject(this._unread)
     return this._saver.save()
   }
 

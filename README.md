@@ -161,7 +161,11 @@ changed.
 The secrets of a log's entries on this device: id to secret, in a JSON file of its own (mode
 0600), or in memory only without one.
 
-- `await keys.load()`: reads the file, and resolves with what it held, or `null`.
+- `await keys.load()`: reads the file, and resolves with what it held, or `null` when there is none
+  or it isn't JSON. It rejects when the file can't be read, and then no `set`, `drop` or `save`
+  writes over it until a load reads it. Await it before anything else on the store.
+- `await keys.set(id, secret)`: keeps a secret, resolving with whether it did. The first one of an
+  id stays, and an id shredded for good takes none.
 - `await keys.set(id, secret)`: keeps a secret, resolving with whether it did. The first one of an
   id stays, and an id shredded for good takes none.
 - `keys.get(id)`, `keys.has(id)`, `keys.ids()`, `keys.isShredded(id)`.
